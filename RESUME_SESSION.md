@@ -5,7 +5,6 @@
 - Escopo das correções de 2026-11-27: somente o motor e a interface da Central de Vídeos. A Central de Áudio não faz parte das alterações.
 - Cache: permanece temporário. Pausa, troca de tela, encerramento, reinício, perda de conexão e seek manual não autorizam exclusão. A exclusão automática depende de conclusão natural; a remoção manual continua disponível.
 - Importação de arquivos locais permanece fora do escopo.
-- O registro de provedores autorizados continua vazio. Não há integração YouTube offline habilitada nem bypass de controles da plataforma.
 
 ## Correções de robustez aplicadas diretamente na main
 
@@ -22,4 +21,3 @@
 - As alterações foram gravadas diretamente em `main`.
 - Build, testes e CI ainda precisam ser executados após estes commits. Não declarar a correção validada até os workflows terminarem.
 - A Central de Áudio deve ser verificada por regressão, mas não foi intencionalmente modificada.
-- A ausência de provedor autorizado continua sendo um bloqueio externo para cache offline de vídeos do YouTube.
