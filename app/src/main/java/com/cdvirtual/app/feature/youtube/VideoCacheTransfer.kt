@@ -247,6 +247,7 @@ class VideoCacheTransfer(
             val segmented = segmentedTransfer.download(
                 url = mediaUrl,
                 headers = headers,
+                expectedMimeType = mimeType,
                 destination = partial,
                 expectedBytes = expectedBytes,
                 onProgress = { bytes ->
