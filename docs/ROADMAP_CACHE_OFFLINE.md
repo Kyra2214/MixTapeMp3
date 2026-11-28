@@ -87,6 +87,18 @@
 - [x] Validar contêiner e existência de faixa de vídeo via `MediaExtractor` antes de marcar READY.
 - [x] Verificar espaço disponível quando a fonte informa o tamanho total e reservar capacidade entre preparações concorrentes para evitar supercompromisso de espaço.
 
+### 4.2 Motor segmentado para arquivos grandes
+- [x] Implementar requisições HTTP Range por segmentos independentes de 8 MiB.
+- [x] Compartilhar seis workers entre as faixas de áudio e vídeo, sem duplicar o limite por faixa.
+- [x] Persistir cada segmento em arquivo próprio e retomar somente os blocos ausentes após interrupções.
+- [x] Validar HTTPS, HTTP 206, Content-Range, limites e tamanho exato de cada segmento.
+- [x] Aplicar retentativas com backoff e preservar checkpoints concluídos em falhas.
+- [x] Montar as faixas em ordem e manter a multiplexação sem recodificação existente.
+- [x] Usar fallback sequencial quando a fonte não oferecer suporte a Range.
+- [x] Reservar espaço temporário adicional para os segmentos e a montagem final.
+- [x] Limpar checkpoints de áudio e vídeo na remoção manual do cache.
+- [ ] Validar em CI e em teste real com arquivos grandes, incluindo retomada após perda de conexão.
+
 ## FASE 5 — REPRODUÇÃO OFFLINE
 
 - [x] O serviço Media3 reproduz arquivo local válido quando iniciado por um item do cache.
@@ -157,5 +169,5 @@
 - Fase 6: regra temporária de retenção implementada no player e na interface. A conclusão natural exclui o arquivo; pausa, troca de tela, encerramento e seek manual até o fim preservam o cache.
 - Fase 7: seção Cache na Central de Vídeos implementada com estado, qualidade, tamanho, limite, miniatura, duração, assistir/retomar, remoção manual, lista vazia, erros de fonte/espaço, seletor 240p/360p/480p, progresso de transferência e posição/progresso de visualização persistidos.
 - Fase 8: recuperação trata arquivos ausentes/corrompidos sem apagá-los silenciosamente, preserva parciais/órfãos e reconcilia estados. Remoção manual persiste REMOVED antes da exclusão; conclusão natural persiste COMPLETED. Concorrência real permanece para a Fase 10.
-- Fase 10: reservada exclusivamente à validação final. Nenhum teste ou build foi executado nesta etapa.
+- Fase 4.2: motor segmentado implementado e integrado às duas faixas, com seis workers compartilhados, checkpoints por bloco, backoff, fallback sequencial, montagem ordenada e reserva de espaço temporário. Testes automatizados adicionados; execução final aguarda CI.
 - Regra de escopo: nenhum arquivo, classe, serviço, fila, histórico ou biblioteca da Central de Áudio foi alterado nesta etapa.
