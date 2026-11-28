@@ -139,9 +139,12 @@ class VideoCacheFileStore(context: Context) : VideoCacheRecoveryFileStore, Video
         ).map { it.canonicalFile }
         if (partials.any { !isManaged(it) }) return false
         val deletedPartials = partials.all { !it.exists() || it.delete() }
-        val segments = File(directory, "$cacheId.part.segments").canonicalFile
-        if (!isManaged(segments)) return false
-        val deletedSegments = !segments.exists() || segments.deleteRecursively()
+        val segmentDirectories = listOf(
+            File(directory, "$cacheId.part.segments"),
+            File(directory, "$cacheId.audio.part.segments")
+        ).map { it.canonicalFile }
+        if (segmentDirectories.any { !isManaged(it) }) return false
+        val deletedSegments = segmentDirectories.all { !it.exists() || it.deleteRecursively() }
         return deletedPartials && deletedSegments
     }
 
