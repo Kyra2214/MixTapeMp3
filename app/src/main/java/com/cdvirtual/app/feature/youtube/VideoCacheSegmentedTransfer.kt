@@ -104,7 +104,7 @@ internal class VideoCacheSegmentedTransfer(
                                 if (attempt + 1 < MAX_ATTEMPTS) kotlinx.coroutines.delay(350L * (attempt + 1))
                             }
                         }
-                        throw lastFailure ?: IOException("Falha desconhecida no segmento $index.")
+                        if (lastFailure != null) throw lastFailure ?: IOException("Falha desconhecida no segmento $index.")
                     }
                 }
             }.awaitAll()
