@@ -38,7 +38,7 @@ internal class VideoCacheSegmentedTransfer(
         expectedBytes: Long,
         onProgress: (Long) -> Unit
     ): Boolean {
-        if (expectedBytes < segmentBytes * 2 || destination.length() > 0L) return false
+        if (expectedBytes < segmentBytes * 2) return false
         val total = probe(url, headers) ?: return false
         if (total != expectedBytes) throw IOException("O tamanho confirmado por HTTP Range diverge do informado pelo provedor.")
 
@@ -113,7 +113,7 @@ internal class VideoCacheSegmentedTransfer(
                             } catch (failure: Exception) {
                                 temp.delete()
                                 lastFailure = failure
-                                if (attempt + 1 < MAX_ATTEMPTS) kotlinx.coroutines.delay(350L * (attempt + 1))
+                                if (attempt + 1 < MAX_ATTEMPTS) kotlinx.coroutines.delay(500L * (1L shl attempt).coerceAtMost(8L))
                             }
                         }
                         if (!succeeded) throw lastFailure ?: IOException("Falha desconhecida no segmento $index.")
