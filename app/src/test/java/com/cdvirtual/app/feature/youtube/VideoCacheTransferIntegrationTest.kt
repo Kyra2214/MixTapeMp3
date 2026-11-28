@@ -140,6 +140,7 @@ class VideoCacheTransferIntegrationTest {
         ).download(
             url = server.url("/large-video").toString(),
             headers = emptyMap(),
+            expectedMimeType = "video/mp4",
             destination = destination,
             expectedBytes = total.toLong(),
             onProgress = {}
@@ -200,6 +201,7 @@ class VideoCacheTransferIntegrationTest {
             transfer.download(
                 server.url("/interrupted-video").toString(),
                 emptyMap(),
+                "video/mp4",
                 destination,
                 total.toLong(),
                 {}
