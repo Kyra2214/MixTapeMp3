@@ -18,6 +18,8 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class VideoCacheTransferIntegrationTest {
     private lateinit var server: MockWebServer
@@ -148,6 +150,77 @@ class VideoCacheTransferIntegrationTest {
         assertTrue(assembled.copyOfRange(0, segmentSize).contentEquals(first))
         assertTrue(assembled.copyOfRange(segmentSize, total).contentEquals(second))
         assertFalse(File(directory, "segmented.part.segments").exists())
+    }
+
+    @Test
+    fun segmentedTransferResumesCompletedSegmentsAfterInterruption() = runBlocking {
+        val segmentSize = 1024 * 1024
+        val total = segmentSize * 2
+        val first = ByteArray(segmentSize) { 0x21 }
+        val second = ByteArray(segmentSize) { 0x42 }
+        val failSecondSegment = AtomicBoolean(true)
+        val firstSegmentRequests = AtomicInteger(0)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.getHeader("Range")) {
+                    "bytes=0-0" -> MockResponse()
+                        .setResponseCode(206)
+                        .setHeader("Content-Range", "bytes 0-0/$total")
+                        .setBody(Buffer().write(byteArrayOf(0x21)))
+                    "bytes=0-${segmentSize - 1}" -> {
+                        firstSegmentRequests.incrementAndGet()
+                        MockResponse()
+                            .setResponseCode(206)
+                            .setHeader("Content-Range", "bytes 0-${segmentSize - 1}/$total")
+                            .setBody(Buffer().write(first))
+                    }
+                    "bytes=$segmentSize-${total - 1}" -> {
+                        if (failSecondSegment.get()) {
+                            MockResponse().setResponseCode(503)
+                        } else {
+                            MockResponse()
+                                .setResponseCode(206)
+                                .setHeader("Content-Range", "bytes $segmentSize-${total - 1}/$total")
+                                .setBody(Buffer().write(second))
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(416)
+                }
+            }
+        }
+
+        val destination = File(directory, "resume-segments.part")
+        val transfer = VideoCacheSegmentedTransfer(
+            client = client,
+            workers = 1,
+            segmentBytes = segmentSize.toLong()
+        )
+        val firstAttempt = runCatching {
+            transfer.download(
+                server.url("/interrupted-video").toString(),
+                emptyMap(),
+                destination,
+                total.toLong(),
+                {}
+            )
+        }
+        assertTrue(firstAttempt.isFailure)
+        assertEquals(1, firstSegmentRequests.get())
+
+        failSecondSegment.set(false)
+        assertTrue(
+            transfer.download(
+                server.url("/interrupted-video").toString(),
+                emptyMap(),
+                destination,
+                total.toLong(),
+                {}
+            )
+        )
+        assertEquals("A primeira faixa de bytes deveria ter sido reutilizada.", 1, firstSegmentRequests.get())
+        val assembled = destination.readBytes()
+        assertTrue(assembled.copyOfRange(0, segmentSize).contentEquals(first))
+        assertTrue(assembled.copyOfRange(segmentSize, total).contentEquals(second))
     }
 
 }
