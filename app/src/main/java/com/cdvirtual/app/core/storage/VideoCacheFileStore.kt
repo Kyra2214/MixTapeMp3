@@ -138,7 +138,11 @@ class VideoCacheFileStore(context: Context) : VideoCacheRecoveryFileStore, Video
             File(directory, "$cacheId.mux.part")
         ).map { it.canonicalFile }
         if (partials.any { !isManaged(it) }) return false
-        return partials.all { !it.exists() || it.delete() }
+        val deletedPartials = partials.all { !it.exists() || it.delete() }
+        val segments = File(directory, "$cacheId.part.segments").canonicalFile
+        if (!isManaged(segments)) return false
+        val deletedSegments = !segments.exists() || segments.deleteRecursively()
+        return deletedPartials && deletedSegments
     }
 
     /** Lista arquivos publicados; a recuperação usa a lista para identificar órfãos sem apagá-los. */
