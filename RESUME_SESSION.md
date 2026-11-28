@@ -1,7 +1,7 @@
 # RESUME_SESSION — MixTapeMp3 / Central de Vídeos
 
 - Repositório: `Kyra2214/MixTapeMp3`
-- Branch atual: `main`
+- Branch de trabalho atual: `feat/segmented-video-cache-engine` (PR #14 contra `main`)
 - Escopo das correções de 2026-11-27: somente o motor e a interface da Central de Vídeos. A Central de Áudio não faz parte das alterações.
 - Cache: permanece temporário. Pausa, troca de tela, encerramento, reinício, perda de conexão e seek manual não autorizam exclusão. A exclusão automática depende de conclusão natural; a remoção manual continua disponível.
 - Importação de arquivos locais permanece fora do escopo.
@@ -21,3 +21,24 @@
 - As alterações foram gravadas diretamente em `main`.
 - Build, testes e CI ainda precisam ser executados após estes commits. Não declarar a correção validada até os workflows terminarem.
 - A Central de Áudio deve ser verificada por regressão, mas não foi intencionalmente modificada.
+
+## Motor segmentado da Central de Vídeos, 2026-11-28
+
+- Implementado VideoCacheSegmentedTransfer com blocos HTTP Range de 8 MiB.
+- O mesmo objeto de transferência compartilha seis workers entre as faixas de vídeo e áudio.
+- Cada bloco é gravado em arquivo temporário próprio, sincronizado e renomeado após validação.
+- A retomada reaproveita blocos completos e baixa somente os ausentes.
+- Respostas são validadas por HTTPS, status 206, Content-Range e tamanho exato.
+- Retentativas usam backoff; cancelamentos propagam sem converter cancelamento em retry.
+- A montagem é feita em ordem e o muxer Android existente continua sem recodificação.
+- Fontes sem Range usam o transporte sequencial existente.
+- O cálculo de espaço livre considera também o staging temporário dos segmentos.
+- A remoção manual limpa checkpoints segmentados de vídeo e áudio.
+- Testes MockWebServer adicionados para montagem ordenada e retomada de blocos após falha.
+- A Central de Áudio permanece fora do escopo.
+
+## Validação desta etapa
+
+- A primeira execução do CI encontrou uma referência não inicializada ao motor segmentado; a integração foi corrigida.
+- Uma execução posterior de Android CI no commit edc7868415a91bd48180a780244ea163712e5793 concluiu com sucesso, antes dos testes adicionais de montagem/retomada.
+- Os workflows mais recentes para a revisão com os testes adicionais ainda estão em execução. Não declarar a fase validada nem distribuir APK até confirmar build, testes unitários e emulador.
