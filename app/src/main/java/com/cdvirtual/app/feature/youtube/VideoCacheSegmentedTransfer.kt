@@ -1,5 +1,6 @@
 package com.cdvirtual.app.feature.youtube
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -23,6 +24,8 @@ internal class VideoCacheSegmentedTransfer(
     private val workers: Int = DEFAULT_WORKERS,
     private val segmentBytes: Long = DEFAULT_SEGMENT_BYTES
 ) {
+    private val semaphore = Semaphore(workers)
+
     init {
         require(workers in 1..16)
         require(segmentBytes >= 1L * 1024L * 1024L)
@@ -40,6 +43,10 @@ internal class VideoCacheSegmentedTransfer(
         if (total != expectedBytes) throw IOException("O tamanho confirmado por HTTP Range diverge do informado pelo provedor.")
 
         val directory = File(destination.parentFile, destination.name + ".segments")
+        if (destination.exists() && destination.length() > 0L) {
+            if (!directory.exists()) return false
+            if (!destination.delete()) throw IOException("Não foi possível reiniciar a montagem segmentada.")
+        }
         if (!directory.exists() && !directory.mkdirs()) throw IOException("Não foi possível criar a pasta de segmentos.")
         val count = ((total + segmentBytes - 1L) / segmentBytes).toInt()
         val completedBytes = java.util.concurrent.atomic.AtomicLong(
@@ -49,8 +56,6 @@ internal class VideoCacheSegmentedTransfer(
             }
         )
         onProgress(completedBytes.get())
-        val semaphore = Semaphore(workers)
-
         coroutineScope {
             (0 until count).map { index ->
                 async(Dispatchers.IO) {
@@ -62,8 +67,11 @@ internal class VideoCacheSegmentedTransfer(
 
                     semaphore.withPermit {
                         var lastFailure: Exception? = null
+                        var succeeded = false
                         for (attempt in 0 until MAX_ATTEMPTS) {
+                            val temp = File(directory, segmentName(index) + ".tmp")
                             try {
+                                temp.delete()
                                 val request = Request.Builder().url(url).apply {
                                     headers.forEach { (name, value) -> header(name, value) }
                                     header("Range", "bytes=$start-$end")
@@ -77,7 +85,6 @@ internal class VideoCacheSegmentedTransfer(
                                         throw IOException("A fonte retornou um intervalo diferente do solicitado no segmento $index.")
                                     }
                                     val body = response.body ?: throw IOException("Segmento sem corpo HTTP.")
-                                    val temp = File(directory, segmentName(index) + ".tmp")
                                     FileOutputStream(temp, false).use { output ->
                                         val input = body.byteStream()
                                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -93,18 +100,23 @@ internal class VideoCacheSegmentedTransfer(
                                         output.fd.sync()
                                         if (received != expectedLength) throw IOException("Segmento incompleto: $received/$expectedLength.")
                                     }
-                                    if (target.exists() && !target.delete()) throw IOException("Não foi possível substituir segmento parcial.")
-                                    if (!temp.renameTo(target)) throw IOException("Não foi possível confirmar segmento concluído.")
-                                    onProgress(completedBytes.addAndGet(expectedLength))
                                 }
+                                if (target.exists() && !target.delete()) throw IOException("Não foi possível substituir segmento parcial.")
+                                if (!temp.renameTo(target)) throw IOException("Não foi possível confirmar segmento concluído.")
+                                onProgress(completedBytes.addAndGet(expectedLength))
+                                succeeded = true
                                 lastFailure = null
-                                return@withPermit
+                                break
+                            } catch (cancelled: CancellationException) {
+                                temp.delete()
+                                throw cancelled
                             } catch (failure: Exception) {
+                                temp.delete()
                                 lastFailure = failure
                                 if (attempt + 1 < MAX_ATTEMPTS) kotlinx.coroutines.delay(350L * (attempt + 1))
                             }
                         }
-                        if (lastFailure != null) throw lastFailure ?: IOException("Falha desconhecida no segmento $index.")
+                        if (!succeeded) throw lastFailure ?: IOException("Falha desconhecida no segmento $index.")
                     }
                 }
             }.awaitAll()
