@@ -34,12 +34,13 @@ internal class VideoCacheSegmentedTransfer(
     suspend fun download(
         url: String,
         headers: Map<String, String>,
+        expectedMimeType: String,
         destination: File,
         expectedBytes: Long,
         onProgress: (Long) -> Unit
     ): Boolean {
         if (expectedBytes < segmentBytes * 2) return false
-        val total = probe(url, headers) ?: return false
+        val total = probe(url, headers, expectedMimeType) ?: return false
         if (total != expectedBytes) throw IOException("O tamanho confirmado por HTTP Range diverge do informado pelo provedor.")
 
         val directory = File(destination.parentFile, destination.name + ".segments")
@@ -79,6 +80,12 @@ internal class VideoCacheSegmentedTransfer(
                                 client.newCall(request).execute().use { response ->
                                     if (response.code != 206) throw IOException("A fonte deixou de aceitar intervalos HTTP (HTTP ${response.code}).")
                                     if (!response.request.url.isHttps) throw IOException("A fonte redirecionou para uma conexão insegura.")
+                                    val responseMime = response.header("Content-Type")
+                                        ?.substringBefore(';')?.trim()?.lowercase(java.util.Locale.ROOT)
+                                    val requestedMime = expectedMimeType.substringBefore(';').trim().lowercase(java.util.Locale.ROOT)
+                                    if (responseMime != null && responseMime != requestedMime && responseMime != "application/octet-stream") {
+                                        throw IOException("O tipo MIME do segmento não corresponde à faixa solicitada.")
+                                    }
                                     val range = parseVideoCacheContentRange(response.header("Content-Range"))
                                         ?: throw IOException("Content-Range inválido no segmento $index.")
                                     if (range.start != start || range.endInclusive != end || range.totalBytes != total) {
@@ -149,7 +156,7 @@ internal class VideoCacheSegmentedTransfer(
         return true
     }
 
-    private suspend fun probe(url: String, headers: Map<String, String>): Long? = withContext(Dispatchers.IO) {
+    private suspend fun probe(url: String, headers: Map<String, String>, expectedMimeType: String): Long? = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(url).apply {
             headers.forEach { (name, value) -> header(name, value) }
             header("Range", "bytes=0-0")
@@ -158,6 +165,12 @@ internal class VideoCacheSegmentedTransfer(
             if (response.code == 200) return@withContext null
             if (response.code != 206 || !response.request.url.isHttps) {
                 throw IOException("Não foi possível confirmar suporte seguro a HTTP Range (HTTP ${response.code}).")
+            }
+            val responseMime = response.header("Content-Type")
+                ?.substringBefore(';')?.trim()?.lowercase(java.util.Locale.ROOT)
+            val requestedMime = expectedMimeType.substringBefore(';').trim().lowercase(java.util.Locale.ROOT)
+            if (responseMime != null && responseMime != requestedMime && responseMime != "application/octet-stream") {
+                throw IOException("O tipo MIME da sondagem não corresponde à faixa solicitada.")
             }
             val range = parseVideoCacheContentRange(response.header("Content-Range"))
                 ?: throw IOException("A fonte retornou Content-Range inválido na sondagem.")
