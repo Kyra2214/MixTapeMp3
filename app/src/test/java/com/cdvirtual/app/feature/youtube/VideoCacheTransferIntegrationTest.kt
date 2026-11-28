@@ -215,6 +215,7 @@ class VideoCacheTransferIntegrationTest {
             transfer.download(
                 server.url("/interrupted-video").toString(),
                 emptyMap(),
+                "video/mp4",
                 destination,
                 total.toLong(),
                 {}
