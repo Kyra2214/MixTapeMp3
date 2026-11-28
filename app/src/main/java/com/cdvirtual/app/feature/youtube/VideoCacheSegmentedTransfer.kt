@@ -62,7 +62,7 @@ internal class VideoCacheSegmentedTransfer(
 
                     semaphore.withPermit {
                         var lastFailure: Exception? = null
-                        repeat(MAX_ATTEMPTS) { attempt ->
+                        for (attempt in 0 until MAX_ATTEMPTS) {
                             try {
                                 val request = Request.Builder().url(url).apply {
                                     headers.forEach { (name, value) -> header(name, value) }
