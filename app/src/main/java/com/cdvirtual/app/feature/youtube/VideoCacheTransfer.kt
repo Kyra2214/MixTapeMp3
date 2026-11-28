@@ -122,6 +122,7 @@ class VideoCacheTransfer(
         .followSslRedirects(false)
         .build()
 ) {
+    private val segmentedTransfer = VideoCacheSegmentedTransfer(client)
     fun requiredFreeBytes(cacheId: String, request: VideoCacheTransferRequest): Long {
         val videoPartial = fileStore.getOrCreatePartialFile(cacheId)
         val videoMissing = (request.expectedBytes - videoPartial.length()).coerceAtLeast(0L)
@@ -182,7 +183,7 @@ class VideoCacheTransfer(
                 }
             }
             val videoJob = async(Dispatchers.IO) {
-                downloadSingle(
+                downloadTrack(
                     cacheId, request.mediaUrl, request.mimeType, request.headers,
                     request.expectedBytes, videoPartial, 0L, null, {},
                     onTrackProgress = { bytes, total ->
@@ -193,7 +194,7 @@ class VideoCacheTransfer(
                 )
             }
             val audioJob = async(Dispatchers.IO) {
-                downloadSingle(
+                downloadTrack(
                     cacheId, audioRequest.mediaUrl, audioRequest.mimeType, audioRequest.headers,
                     audioRequest.expectedBytes, audioPartial, 0L, null, {},
                     onTrackProgress = { bytes, total ->
