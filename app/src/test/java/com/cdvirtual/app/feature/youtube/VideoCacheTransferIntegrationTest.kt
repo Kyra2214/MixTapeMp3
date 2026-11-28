@@ -5,8 +5,11 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -100,4 +103,51 @@ class VideoCacheTransferIntegrationTest {
         assertEquals("keep-me", partial.readText())
         assertEquals("bytes=7-", server.takeRequest().getHeader("Range"))
     }
+    @Test
+    fun segmentedTransferDownloadsRangesInParallelAndAssemblesInOrder() = runBlocking {
+        val segmentSize = 1024 * 1024
+        val total = segmentSize * 2
+        val first = ByteArray(segmentSize) { 0x31 }
+        val second = ByteArray(segmentSize) { 0x72 }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.getHeader("Range")) {
+                    "bytes=0-0" -> MockResponse()
+                        .setResponseCode(206)
+                        .setHeader("Content-Range", "bytes 0-0/$total")
+                        .setBody(Buffer().write(byteArrayOf(0x31)))
+                    "bytes=0-${segmentSize - 1}" -> MockResponse()
+                        .setResponseCode(206)
+                        .setHeader("Content-Range", "bytes 0-${segmentSize - 1}/$total")
+                        .setBody(Buffer().write(first))
+                    "bytes=$segmentSize-${total - 1}" -> MockResponse()
+                        .setResponseCode(206)
+                        .setHeader("Content-Range", "bytes $segmentSize-${total - 1}/$total")
+                        .setBody(Buffer().write(second))
+                    else -> MockResponse().setResponseCode(416)
+                }
+            }
+        }
+
+        val destination = File(directory, "segmented.part")
+        val completed = VideoCacheSegmentedTransfer(
+            client = client,
+            workers = 2,
+            segmentBytes = segmentSize.toLong()
+        ).download(
+            url = server.url("/large-video").toString(),
+            headers = emptyMap(),
+            destination = destination,
+            expectedBytes = total.toLong(),
+            onProgress = {}
+        )
+
+        assertTrue(completed)
+        assertEquals(total.toLong(), destination.length())
+        val assembled = destination.readBytes()
+        assertTrue(assembled.copyOfRange(0, segmentSize).contentEquals(first))
+        assertTrue(assembled.copyOfRange(segmentSize, total).contentEquals(second))
+        assertFalse(File(directory, "segmented.part.segments").exists())
+    }
+
 }
