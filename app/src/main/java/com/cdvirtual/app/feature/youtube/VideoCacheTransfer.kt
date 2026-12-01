@@ -122,6 +122,7 @@ class VideoCacheTransfer(
         .followSslRedirects(false)
         .build()
 ) {
+    private val segmentedTransfer = VideoCacheSegmentedTransfer(client)
     fun requiredFreeBytes(cacheId: String, request: VideoCacheTransferRequest): Long {
         val videoPartial = fileStore.getOrCreatePartialFile(cacheId)
         val videoMissing = (request.expectedBytes - videoPartial.length()).coerceAtLeast(0L)
@@ -131,7 +132,17 @@ class VideoCacheTransfer(
         val muxOutputBytes = if (request.expectedBytes > 0L && audioRequest.expectedBytes > 0L) {
             request.expectedBytes + audioRequest.expectedBytes
         } else 0L
-        return videoMissing + audioMissing + muxOutputBytes
+        fun remainingSegmentStaging(partial: File, expected: Long): Long {
+            if (expected < VideoCacheSegmentedTransfer.DEFAULT_SEGMENT_BYTES * 2L || partial.length() > 0L) return 0L
+            val segmentDirectory = File(partial.parentFile, partial.name + ".segments")
+            val completedSegmentBytes = segmentDirectory.listFiles()
+                ?.filter { it.isFile && it.extension == "part" }
+                ?.sumOf { it.length() } ?: 0L
+            return (expected - completedSegmentBytes).coerceAtLeast(0L)
+        }
+        val stagingBytes = remainingSegmentStaging(videoPartial, request.expectedBytes) +
+            remainingSegmentStaging(audioPartial, audioRequest.expectedBytes)
+        return videoMissing + audioMissing + muxOutputBytes + stagingBytes
     }
 
     suspend fun download(
@@ -141,7 +152,7 @@ class VideoCacheTransfer(
     ): File {
         val videoPartial = fileStore.getOrCreatePartialFile(cacheId)
         val audioRequest = request.audioTrack
-            ?: return downloadSingle(
+            ?: return downloadTrack(
                 cacheId, request.mediaUrl, request.mimeType, request.headers,
                 request.expectedBytes, videoPartial, 0L, request.expectedBytes.takeIf { it > 0L }, onProgress
             )
@@ -182,7 +193,7 @@ class VideoCacheTransfer(
                 }
             }
             val videoJob = async(Dispatchers.IO) {
-                downloadSingle(
+                downloadTrack(
                     cacheId, request.mediaUrl, request.mimeType, request.headers,
                     request.expectedBytes, videoPartial, 0L, null, {},
                     onTrackProgress = { bytes, total ->
@@ -193,7 +204,7 @@ class VideoCacheTransfer(
                 )
             }
             val audioJob = async(Dispatchers.IO) {
-                downloadSingle(
+                downloadTrack(
                     cacheId, audioRequest.mediaUrl, audioRequest.mimeType, audioRequest.headers,
                     audioRequest.expectedBytes, audioPartial, 0L, null, {},
                     onTrackProgress = { bytes, total ->
@@ -217,6 +228,46 @@ class VideoCacheTransfer(
         withContext(Dispatchers.IO) { VideoCacheMuxer.mux(videoPartial, audioPartial, muxed) }
         AppDiagnostics.record("VIDEO_MUX", "Junção de áudio e vídeo concluída", "cacheId=$cacheId outputBytes=${muxed.length()}")
         return muxed
+    }
+
+    private suspend fun downloadTrack(
+        cacheId: String,
+        mediaUrl: String,
+        mimeType: String,
+        headers: Map<String, String>,
+        expectedBytes: Long,
+        partial: File,
+        progressOffset: Long,
+        combinedTotalBytes: Long?,
+        onProgress: (VideoCacheTransferProgress) -> Unit,
+        onTrackProgress: ((Long, Long?) -> Unit)? = null
+    ): File {
+        if (expectedBytes > 0L && partial.length() == expectedBytes) return partial
+        if (expectedBytes > 0L) {
+            val segmented = segmentedTransfer.download(
+                url = mediaUrl,
+                headers = headers,
+                expectedMimeType = mimeType,
+                destination = partial,
+                expectedBytes = expectedBytes,
+                onProgress = { bytes ->
+                    if (onTrackProgress != null) onTrackProgress(bytes, expectedBytes)
+                    else onProgress(VideoCacheTransferProgress(progressOffset + bytes, combinedTotalBytes ?: expectedBytes))
+                }
+            )
+            if (segmented) {
+                AppDiagnostics.record(
+                    "VIDEO_SEGMENTS",
+                    "Transferência segmentada concluída",
+                    "cacheId=$cacheId bytes=${partial.length()} workers=${VideoCacheSegmentedTransfer.DEFAULT_WORKERS} segmentBytes=${VideoCacheSegmentedTransfer.DEFAULT_SEGMENT_BYTES}"
+                )
+                return partial
+            }
+        }
+        return downloadSingle(
+            cacheId, mediaUrl, mimeType, headers, expectedBytes, partial,
+            progressOffset, combinedTotalBytes, onProgress, onTrackProgress
+        )
     }
 
     private suspend fun downloadSingle(

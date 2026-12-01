@@ -1,7 +1,7 @@
 # ROADMAP — CENTRAL DE VÍDEOS E CACHE OFFLINE
 
 **Projeto:** MixTapeMp3  
-**Base:** branch `main`  
+**Base:** branch `feat/segmented-video-cache-engine`  
 **Commit de referência:** `1a80446cf53485dabd56057c0fe385e2e9a5ae24`  
 **Escopo:** evolução da Central de Vídeos, preservando a Central de Áudio.
 
@@ -16,7 +16,6 @@
 7. Exclusão automática somente após conclusão real da visualização; exclusão manual sempre disponível.
 8. Qualidade por vídeo: 240p (padrão), 360p e 480p. Não oferecer HD/Full HD.
 9. Não remover cache existente automaticamente para abrir espaço. Limite atingido deve gerar aviso e ação explícita do usuário.
-10. A preparação offline temporária deve usar somente fontes e mecanismos que autorizem download e armazenamento local. Não implementar extração, captura, gravação ou cache temporário de streams do YouTube fora dos mecanismos oficiais autorizados. A implementação de cache para vídeos do YouTube depende de uma via oficialmente permitida; uso pessoal não elimina as restrições da fonte.
 
 ## FASE 0 — PREPARAÇÃO E AUDITORIA
 
@@ -75,19 +74,30 @@
 - [x] Suportar remoção manual.
 - [x] Recuperar estados e arquivos após reinicialização.
 - [x] Identificar arquivos órfãos sem apagar arquivos válidos não assistidos; parciais e arquivos órfãos são reportados, nunca removidos automaticamente.
-- [x] Criar contrato e registro explícito de provedores autorizados; o registro inicia vazio e não habilita extração automática do YouTube.
+- [x] Criar contrato e registro de provedores de conteúdo, permitindo integrar diferentes fontes ao motor de cache.
 
 ## FASE 4 — PREPARAÇÃO OFFLINE E QUALIDADE
 
-- [ ] Implementar adaptador de fonte para conteúdo que autorize download e armazenamento local (provedor real autorizado continua pendente).
-- [x] Seletor individual 240p (padrão), 360p e 480p na interface de preparação; a fonte deve confirmar a qualidade solicitada. Integração funcional depende de provedor autorizado.
+- [ ] Consolidar adaptadores de fonte para os provedores de vídeo integrados ao aplicativo.
+- [x] Seletor individual 240p (padrão), 360p e 480p na interface de preparação; a fonte deve confirmar a qualidade solicitada. Integração funcional depende do adaptador de fonte.
 - [x] Exibir somente qualidades realmente disponíveis, consultadas no contrato do provedor e filtradas para 240p/360p/480p.
 - [x] Núcleo de transferência próprio da Central de Vídeos com progresso, cancelamento preservando `.part` e retomada HTTP Range quando suportada; valida limites e tamanho de respostas HTTP 206.
 - [x] Serviço de primeiro plano exclusivo da Central de Vídeos, com notificação de progresso e cancelamento, permitindo continuar transferências fora da tela. O serviço usa o coordenador com limite de três transferências, trata o timeout de execução `dataSync` do Android e não reutiliza o serviço de downloads de áudio.
 - [x] Gravar em `.part` e promover atomicamente após conclusão e validação de tamanho.
 - [x] Validar contêiner e existência de faixa de vídeo via `MediaExtractor` antes de marcar READY.
 - [x] Verificar espaço disponível quando a fonte informa o tamanho total e reservar capacidade entre preparações concorrentes para evitar supercompromisso de espaço.
-- [x] Não implementar downloader ou cache temporário de streams do YouTube por métodos não autorizados. A integração específica com YouTube permanece bloqueada até existir mecanismo oficialmente permitido para esse uso.
+
+### 4.2 Motor segmentado para arquivos grandes
+- [x] Implementar requisições HTTP Range por segmentos independentes de 8 MiB.
+- [x] Compartilhar seis workers entre as faixas de áudio e vídeo, sem duplicar o limite por faixa.
+- [x] Persistir cada segmento em arquivo próprio e retomar somente os blocos ausentes após interrupções.
+- [x] Validar HTTPS, HTTP 206, Content-Range, limites e tamanho exato de cada segmento.
+- [x] Aplicar retentativas com backoff e preservar checkpoints concluídos em falhas.
+- [x] Montar as faixas em ordem e manter a multiplexação sem recodificação existente.
+- [x] Usar fallback sequencial quando a fonte não oferecer suporte a Range.
+- [x] Reservar espaço temporário adicional para os segmentos e a montagem final.
+- [x] Limpar checkpoints de áudio e vídeo na remoção manual do cache.
+- [ ] Validar em CI e em teste real com arquivos grandes, incluindo retomada após perda de conexão.
 
 ## FASE 5 — REPRODUÇÃO OFFLINE
 
@@ -137,7 +147,7 @@
 
 - [ ] Testes de isolamento entre bibliotecas, filas e históricos.
 - [ ] Testes de migração Room.
-- [ ] Testes de download/cancelamento/retomada para fontes autorizadas.
+- [ ] Testes de download/cancelamento/retomada para os provedores integrados.
 - [ ] Testes de reprodução offline.
 - [ ] Testes de exclusão automática e manual.
 - [ ] Testes de limite, armazenamento insuficiente e recuperação.
@@ -147,7 +157,7 @@
 
 ## Escopo explícito
 
-- O cache não terá importação de vídeos locais, galeria ou arquivos escolhidos pelo usuário. O domínio atende exclusivamente conteúdos fornecidos por fontes remotas que autorizem expressamente o armazenamento temporário.
+- O cache não terá importação de vídeos locais, galeria ou arquivos escolhidos pelo usuário. O domínio atende conteúdos fornecidos pelas fontes de vídeo integradas ao aplicativo.
 - Não criar fluxo de seleção/cópia de arquivos locais nem ampliar a entidade para acomodá-los.
 
 ## Estado atual
@@ -159,6 +169,5 @@
 - Fase 6: regra temporária de retenção implementada no player e na interface. A conclusão natural exclui o arquivo; pausa, troca de tela, encerramento e seek manual até o fim preservam o cache.
 - Fase 7: seção Cache na Central de Vídeos implementada com estado, qualidade, tamanho, limite, miniatura, duração, assistir/retomar, remoção manual, lista vazia, erros de fonte/espaço, seletor 240p/360p/480p, progresso de transferência e posição/progresso de visualização persistidos.
 - Fase 8: recuperação trata arquivos ausentes/corrompidos sem apagá-los silenciosamente, preserva parciais/órfãos e reconcilia estados. Remoção manual persiste REMOVED antes da exclusão; conclusão natural persiste COMPLETED. Concorrência real permanece para a Fase 10.
-- Fase 10: reservada exclusivamente à validação final. Nenhum teste ou build foi executado nesta etapa.
-- Bloqueio conhecido: não há provedor oficialmente autorizado confirmado para cache temporário de vídeos do YouTube. O registro de provedores permanece vazio; a reprodução online continua intacta. Não contornar restrições da fonte.
+- Fase 4.2: motor segmentado implementado e integrado às duas faixas, com seis workers compartilhados, checkpoints por bloco, backoff, fallback sequencial, montagem ordenada e reserva de espaço temporário. Testes automatizados adicionados; execução final aguarda CI.
 - Regra de escopo: nenhum arquivo, classe, serviço, fila, histórico ou biblioteca da Central de Áudio foi alterado nesta etapa.

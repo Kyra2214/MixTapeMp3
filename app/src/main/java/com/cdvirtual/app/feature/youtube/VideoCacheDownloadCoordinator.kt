@@ -92,12 +92,15 @@ class VideoCacheDownloadCoordinator(
 
             try {
                 download(item.cacheId, source.transferRequest) { progress ->
-                    val expectedTotal = source.transferRequest.expectedBytes +
-                        (source.transferRequest.audioTrack?.expectedBytes ?: 0L)
+                    val videoExpected = source.transferRequest.expectedBytes
+                    val audioExpected = source.transferRequest.audioTrack?.expectedBytes ?: 0L
+                    val expectedTotal = videoExpected + audioExpected
+                    val stagingExpected =
+                        (videoExpected.takeIf { it >= VideoCacheSegmentedTransfer.DEFAULT_SEGMENT_BYTES * 2L } ?: 0L) +
+                        (audioExpected.takeIf { it >= VideoCacheSegmentedTransfer.DEFAULT_SEGMENT_BYTES * 2L } ?: 0L)
                     if (expectedTotal > 0L) {
-                        reservedSpaceBytes[item.cacheId]?.set(
-                            ((expectedTotal * 2L) - progress.downloadedBytes).coerceAtLeast(expectedTotal)
-                        )
+                        val remainingReservation = expectedTotal * 2L + stagingExpected - progress.downloadedBytes
+                        reservedSpaceBytes[item.cacheId]?.set(remainingReservation.coerceAtLeast(expectedTotal))
                     }
                     onProgress(progress)
                 }
